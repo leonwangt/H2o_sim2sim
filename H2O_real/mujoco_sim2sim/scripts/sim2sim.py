@@ -1,7 +1,12 @@
-
+import sys
+import os
+# 获取项目根目录，假设 H2O_install_pkgs 与 sim2sim.py 在同一个项目目录下
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, PROJECT_ROOT)
 
 ### motions
 from phc.utils.motion_lib_g1 import MotionLibG1 
+from phc.utils.motion_lib_h1 import MotionLibH1 
 from smpl_sim.poselib.skeleton.skeleton3d import SkeletonTree
 from phc.utils import torch_utils
 ### base
@@ -69,19 +74,20 @@ def get_obs(data):
     '''Extracts an observation from the mujoco data structure
     '''  
     # print(data.qpos)
-    q = data.qpos.astype(np.float32)
-    dq = data.qvel.astype(np.float32)
+    q = data.qpos.astype(np.float32) # joint_pos
+    dq = data.qvel.astype(np.float32) # joint_vel
     if 0:quat = q[3:7] #一定是0  
     else: quat = data.sensor('orientation').data[[1, 2, 3, 0]].astype(np.float32) # x y z w 
-    if 0:omega = dq[3:6] 
+    if 0:omega = dq[3:6]  # ang_vel imu
     else:omega = data.sensor('angular-velocity').data.astype(np.float32)
     r = R.from_quat(quat)   
-    v = r.apply(data.qvel[:3], inverse=True).astype(np.float32)  # In the base frame
+    v = r.apply(data.qvel[:3], inverse=True).astype(np.float32)  # In the base frame 这是不是base frame 有什么关系吗
     gvec = r.apply(np.array([0., 0., -1.]), inverse=True).astype(np.float32)
 
     return_q  = np.copy(q[7:26])
     return_dq = np.copy(dq[6:25])
-    virtual_xyz_pos = q[:3].copy()
+    virtual_xyz_pos = q[:3].copy() # 世界坐标系的base 
+    
 
     return return_q, return_dq, quat, v, omega, gvec, virtual_xyz_pos
 
@@ -113,8 +119,10 @@ def run_mujoco(policy,motion_path,cfg:Sim2simCfg):
     ####### ============= [1] mujoco =============
     model = mujoco.MjModel.from_xml_path(cfg.sim_config.mujoco_model_path)
     model.opt.timestep = cfg.sim_config.dt # 200HZ 
-    data = mujoco.MjData(model)
+    data = mujoco.MjData(model) # 把mujuco当前仿真状态 抽出来提取到data中--->给到policy input
+    
     mujoco.mj_step(model, data)
+    mujoco.mj_forward(model, data)
 
     #### ============= [2] LoadMotions =============
     load_motions = LoadMotions(motion_path)
@@ -167,6 +175,10 @@ def run_mujoco(policy,motion_path,cfg:Sim2simCfg):
                 # projected_gravity = quat_rotate_inverse(quat, gvec).numpy()
                 # projected_gravity = get_gravity_orientation(quat)
                 # omega = quat_rotate_inverse(quat, omega_1)
+                # mujoco.mj_forward(model, data)
+                # ***************打印关节名称*******************#
+
+
                 task_obs ,target_actions = load_motions.compute_self_and_task_obs(motion_step_counter, quat, data, virtual_xyz_pos)
                 # _ = load_motions.mimic_dof_joint(data, motion_step_counter) / cfg.normalization.action_scale
                 # print("task_obs",task_obs)  
@@ -182,16 +194,19 @@ def run_mujoco(policy,motion_path,cfg:Sim2simCfg):
                 #### total obs   
                 # obs = np.zeros([1, cfg.env.num_observations], dtype=np.float32)
                 # obs = np.concatenate((q,  dq,  omega,  gvec,  target_actions,  task_obs,  trajectories[0 : cfg.env.frame_stack * cfg.env.num_single_obs]))
+
                 obs[0        :     19]               = np.copy(q)             #19
                 obs[19       :     19*2]             = np.copy(dq)            #19
                 obs[19*2     :     19*2+3]           = np.copy(omega )        #3    
                 obs[19*2+3   :     19*2+6]           = np.copy(gvec )         #3  
-                obs[19*2+6   :     19*2+24]          = np.copy(task_obs )     #18
-                obs[19*2+24   :    19*3+24]          = np.copy(action)        #19
-                obs[19*3+24  :     19*3+24+63*25]    = np.copy(trajectories_buff[0 : cfg.env.frame_stack * cfg.env.num_single_obs]) 
+                obs[19*2+6   :     19*2+33]          = np.copy(task_obs )     #18 ------------------------这18哪儿来的 应该是27 #TODO
+                obs[19*2+33   :    19*3+33]          = np.copy(action)        #19                             #TODO 改维度
+                obs[19*3+33  :     19*3+33+63*25]    = np.copy(trajectories_buff[0 : cfg.env.frame_stack * cfg.env.num_single_obs])  # 1656？ +9 应该是1665 # TODO
                 # obs = np.concatenate((q, dq, omega, gvec, task_obs.dtype(torch.float32), action.dtype(torch.float32), trajectories_buff[0 : cfg.env.frame_stack * cfg.env.num_single_obs].astype(torch.float32)))
                 obs             = np.clip(obs, -cfg.normalization.clip_observations, cfg.normalization.clip_observations)
                 obs_tensor      = torch.from_numpy(obs).unsqueeze(0)
+                # print("*****************obs_tensor.shape*******************", obs_tensor.shape)  # 应该是 [1, N]
+
                 ### history update  
                 # hist_obs.append(obs[0, 0:63])   
                 # hist_obs.popleft()  
@@ -251,7 +266,7 @@ def run_mujoco(policy,motion_path,cfg:Sim2simCfg):
                 
                 Error_actions = np.mean((action - target_actions)**2)
                 R_alive = (motion_step_counter * 0.02) / load_motions.motion_len * 100
-                print("Rate_alive: {}%".format(R_alive.item()))
+                # print("Rate_alive: {}%".format(R_alive.item()))
                 # ### <><><> logs <><><>
                 if LOG: 
                     if counter < stop_state_log: 
@@ -292,8 +307,14 @@ def run_mujoco(policy,motion_path,cfg:Sim2simCfg):
             # print(time_until_next_step)
             if time_until_next_step > 0:
                 time.sleep(time_until_next_step)
+# **************************打印位置*************************************
 
-
+                # for i in range(model.nbody):
+                #     print(i, model.body(i).name)
+                #     print(i, model.body(i).name, data.qpos[i])
+                #     print(i, model.body(i).name, data.xpos[i])
+                # print("qpos:", data.qpos)
+                print("task_obs:",task_obs)
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 """
 带验证测试数据
@@ -310,11 +331,15 @@ HumanEva_g1_S1_Gestures_1_poses
 
 
 if __name__ == '__main__':
-    motion_path = f'{MUJOCO_TREE_ROOT_DIR}/motions/HumanEva_g1_S1_Gestures_1_poses.pkl' 
-    load_model = f'{MUJOCO_TREE_ROOT_DIR}/models/STUDENT/25_04_06_18-19-05_g1_add_ref_vel_and_ref_delta_posmodel_20000.pt'
+    # motion_path = f'{MUJOCO_TREE_ROOT_DIR}/motions/HumanEva_g1_S1_Gestures_1_poses.pkl'                       # TODO 修改动作路径
+    motion_path = f'{MUJOCO_TREE_ROOT_DIR}/motions/entend_8walk_1back1run_0716_22:13.pkl'                       # TODO 修改动作路径
+    load_model = f'{MUJOCO_TREE_ROOT_DIR}/models/STUDENT/25_07_18_20-49-21_OmniH2O_STUDENT_8walk1back1runmodel_6500.pt' # TODO 修改模型地址
+    # print(""motion_path)
+    # load_model = f'{MUJOCO_TREE_ROOT_DIR}/models/STUDENT/25_05_07_00-07-38_g1_rot_local_testmodel_19000.pt'
     policy = torch.jit.load(load_model)  
     cfg = Sim2simCfg()
-    cfg.sim_config.mujoco_model_path = f'{MUJOCO_TREE_ROOT_DIR}/unitree_robots/g1_19dof/xml/g1_scene.xml'
+    # cfg.sim_config.mujoco_model_path = f'{MUJOCO_TREE_ROOT_DIR}/unitree_robots/g1_19dof/xml/g1_scene.xml'
+    cfg.sim_config.mujoco_model_path = f'{MUJOCO_TREE_ROOT_DIR}/unitree_robots/h1/h1_scene.xml'
     run_mujoco(policy, motion_path, cfg)
 
 

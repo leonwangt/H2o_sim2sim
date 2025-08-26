@@ -54,6 +54,38 @@ elif [ $NAME == "S" ]; then
     #     train.dagger.checkpoint_dagger=41000 \
     #     train.dagger.dagger_only='True'\
 
+# python  legged_gym/scripts/play_hydra.py 
+# --config-name=config_teleop 
+# task=h1:teleop 
+# env.num_observations=913 
+# env.num_privileged_obs=990
+#  motion.future_tracks=True motion.teleop_obs_version=v-teleop-extend-max-full 
+#  motion=motion_full  
+#  motion.extend_head=True 
+#  asset.zero_out_far=False 
+#  asset.termination_scales.max_ref_motion_distance=10.0  
+#  sim_device=cuda:0 
+#  load_run=OmniH2O_TEACHER 
+#  checkpoint=XXXX 
+#  num_envs=1 
+#  headless=False
+
+# python legged_gym/scripts/play_hydra.py 
+# --config-name=config_teleop 
+# task=h1:teleop 
+# env.num_observations=1665 
+# env.num_privileged_obs=1742 
+# motion.teleop_obs_version=v-teleop-extend-vr-max-nolinvel 
+# motion.teleop_selected_keypoints_names=[] 
+# motion.extend_head=True num_envs=1 
+# asset.zero_out_far=False 
+# asset.termination_scales.max_ref_motion_distance=10.0 
+# sim_device=cuda:0 
+# load_run=OmniH2O_STUDENT 
+# checkpoint=XXXX 
+# env.add_short_history=True 
+# env.short_history_length=25 
+# headless=False 
 
     ### change student obs from global -> local
     ### NOTE: 63*25+81 25 steps

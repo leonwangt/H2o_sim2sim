@@ -4480,7 +4480,7 @@ def compute_imitation_observations_teleop_local(root_rot ,ref_root_pos, ref_body
     heading_rot_expand = heading_rot.unsqueeze(-2).repeat((1, body_pos.shape[1], 1)).repeat_interleave(time_steps, 0)
 
 
-    delta_ref_body_pos = ref_body_pos.view(B, time_steps, J, 3) - ref_root_pos.view(B, 1, 1, 3)  # preserves the body position
+    delta_ref_body_pos = ref_body_pos.view(B, time_steps, J, 3) - ref_root_pos.view(B, 1, 1, 3)  # preserves the body position ref_root_pos是哪儿来的而且不也是全局坐标吗
     local_delta_ref_body_pos = torch_utils.my_quat_rotate(heading_inv_rot_expand.view(-1, 4), delta_ref_body_pos.view(-1, 3))
     local_delta_ref_body_vel = torch_utils.my_quat_rotate(heading_inv_rot_expand.view(-1, 4), ref_body_vel.view(-1, 3))
     # make some changes to how futures are appended.
